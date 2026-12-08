@@ -21,7 +21,7 @@
     "lucide-react": "^1.88.0",
     "next": "16.5.1",
     "next-auth": "^4.24.15",
-    "nodemailer": "^10.6.4",
+    "nodemailer": "^7.0.7",
     "pdf-lib": "^1.17.1",
     "prisma": "^6.19.3",
     "react": "19.3.1",
@@ -50,5 +50,8 @@
     "typescript": "^5",
     "vite": "^8.4.1",
     "vitest": "^5.1.2"
+  },
+  "resolutions": {
+    "nodemailer": "^7.0.7"
   }
 }
