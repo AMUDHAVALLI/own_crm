@@ -1,0 +1,15 @@
+-- AlterTable
+ALTER TABLE "leads" ADD COLUMN     "address" TEXT,
+ADD COLUMN     "buying_signal" TEXT,
+ADD COLUMN     "category" TEXT,
+ADD COLUMN     "city" TEXT,
+ADD COLUMN     "company_source_urls" TEXT,
+ADD COLUMN     "contact_source_urls" TEXT,
+ADD COLUMN     "date_verified" TEXT,
+ADD COLUMN     "outreach_opening" TEXT,
+ADD COLUMN     "pain_point" TEXT,
+ADD COLUMN     "priority" TEXT,
+ADD COLUMN     "social_links" TEXT,
+ADD COLUMN     "verification_status" TEXT,
+ADD COLUMN     "website" TEXT,
+ADD COLUMN     "why_icp" TEXT;

@@ -1,0 +1,677 @@
+// Prisma schema for CRM - Version 1
+// Core data model for outbound sales CRM
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================
+// Auth models (NextAuth / Auth.js Prisma adapter)
+// ============================================
+
+model User {
+  id            String    @id @default(cuid())
+  name          String?
+  email         String?   @unique
+  emailVerified DateTime?
+  image         String?
+  password      String? // hashed password for credentials provider
+  role          String    @default("USER") // USER | ADMIN
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  accounts      Account[]
+  sessions      Session[]
+  leads         Lead[]
+  calls         Call[]
+  followUps     FollowUp[]
+  followUpRules FollowUpRule[]
+  tasks         Task[]
+  linkedIn      LinkedInActivity[]
+  activityLog   ActivityLog[]
+
+  integrationAccounts IntegrationAccount[]
+  emailTemplates      EmailTemplate[]
+  emailMessages       EmailMessage[]
+  calendarEvents      CalendarEvent[]
+  schedulingLink      SchedulingLink?
+  bookings            Booking[]
+  automationRules     AutomationRule[]
+  automationSequences AutomationSequence[]
+  notifications       Notification[]
+  aiGenerations       AiGeneration[]
+  proposals           Proposal[]
+  projects            Project[]
+  auditLogs           AuditLog[]
+
+  @@map("users")
+}
+
+model Account {
+  id                 String  @id @default(cuid())
+  userId             String
+  type               String
+  provider           String
+  providerAccountId  String
+  refresh_token      String? @db.Text
+  access_token       String? @db.Text
+  expires_at         Int?
+  token_type         String?
+  scope              String?
+  id_token           String? @db.Text
+  session_state      String?
+  oauth_token_secret String?
+  oauth_token        String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@map("accounts")
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("sessions")
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+  @@map("verification_tokens")
+}
+
+// ============================================
+// CRM domain models
+// ============================================
+
+model Lead {
+  id          String  @id @default(cuid())
+  name        String
+  company     String?
+  title       String?
+  phone       String?
+  email       String?
+  linkedinUrl String? @map("linkedin_url")
+  source      String? // cold_list, referral, linkedin, website, etc.
+  status      String  @default("NEW") // NEW | CONTACTED | INTERESTED | MEETING | PROPOSAL | WON | LOST
+  ownerId     String  @map("owner_id")
+  tags        String? // comma-separated tags
+
+  // Lead research / qualification details (populated by CSV or Excel import)
+  website            String?
+  address            String? @db.Text
+  city               String?
+  category           String?
+  socialLinks        String? @map("social_links") @db.Text
+  buyingSignal       String? @map("buying_signal") @db.Text
+  painPoint          String? @map("pain_point") @db.Text
+  whyIcp             String? @map("why_icp") @db.Text
+  outreachOpening    String? @map("outreach_opening") @db.Text
+  priority           String? // A | B | C or LOW | MEDIUM | HIGH
+  companySourceUrls  String? @map("company_source_urls") @db.Text
+  contactSourceUrls  String? @map("contact_source_urls") @db.Text
+  verificationStatus String? @map("verification_status")
+  dateVerified       String? @map("date_verified")
+
+  // Sales automation / AI / privacy
+  score           Int       @default(0)
+  scoreUpdatedAt  DateTime? @map("score_updated_at")
+  lastContactedAt DateTime? @map("last_contacted_at")
+  consentStatus   String    @default("UNKNOWN") @map("consent_status") // UNKNOWN | GRANTED | WITHDRAWN
+  consentSource   String?   @map("consent_source")
+  consentAt       DateTime? @map("consent_at")
+  anonymizedAt    DateTime? @map("anonymized_at")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  owner               User                 @relation(fields: [ownerId], references: [id])
+  calls               Call[]
+  followUps           FollowUp[]
+  tasks               Task[]
+  linkedIn            LinkedInActivity[]
+  activityLog         ActivityLog[]
+  emails              EmailMessage[]
+  calendarEvents      CalendarEvent[]
+  proposals           Proposal[]
+  projects            Project[]
+  automationRuns      AutomationRun[]
+  sequenceEnrollments SequenceEnrollment[]
+  aiGenerations       AiGeneration[]
+
+  @@index([ownerId])
+  @@index([status])
+  @@index([email])
+  @@index([phone])
+  @@index([name])
+  @@index([company])
+  @@index([score])
+  @@map("leads")
+}
+
+model Call {
+  id        String   @id @default(cuid())
+  leadId    String   @map("lead_id")
+  userId    String   @map("user_id")
+  outcome   String // NO_ANSWER | CONNECTED | INTERESTED | NOT_INTERESTED | CALLBACK
+  notes     String?  @db.Text
+  duration  Int? // seconds
+  calledAt  DateTime @map("called_at")
+  createdAt DateTime @default(now())
+
+  lead Lead @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([leadId])
+  @@index([calledAt])
+  @@index([userId])
+  @@map("calls")
+}
+
+model FollowUp {
+  id        String        @id @default(cuid())
+  leadId    String        @map("lead_id")
+  userId    String        @map("user_id")
+  dueAt     DateTime      @map("due_at")
+  type      String // CALL | EMAIL | LINKEDIN
+  status    String        @default("PENDING") // PENDING | COMPLETED | SKIPPED
+  ruleId    String?       @map("rule_id")
+  rule      FollowUpRule? @relation(fields: [ruleId], references: [id])
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+
+  lead Lead @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([leadId])
+  @@index([dueAt])
+  @@index([status])
+  @@index([userId])
+  @@map("follow_ups")
+}
+
+model FollowUpRule {
+  id         String   @id @default(cuid())
+  userId     String   @map("user_id")
+  name       String // e.g. "No Answer Follow-up"
+  outcome    String // NO_ANSWER | CONNECTED | INTERESTED | NOT_INTERESTED | CALLBACK
+  delayDays  Int // days to wait before follow-up is due
+  actionType String // CALL | EMAIL | LINKEDIN
+  isActive   Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  followUps FollowUp[]
+
+  @@index([userId])
+  @@index([outcome])
+  @@map("follow_up_rules")
+}
+
+model Task {
+  id        String   @id @default(cuid())
+  title     String
+  dueDate   DateTime @map("due_date")
+  leadId    String?  @map("lead_id")
+  priority  String   @default("MEDIUM") // LOW | MEDIUM | HIGH
+  status    String   @default("TODO") // TODO | IN_PROGRESS | DONE
+  ownerId   String   @map("owner_id")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  lead  Lead? @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  owner User  @relation(fields: [ownerId], references: [id])
+
+  @@index([leadId])
+  @@index([dueDate])
+  @@index([status])
+  @@index([ownerId])
+  @@map("tasks")
+}
+
+model LinkedInActivity {
+  id        String   @id @default(cuid())
+  leadId    String   @map("lead_id")
+  userId    String   @map("user_id")
+  type      String // CONNECTION_REQUEST | MESSAGE | COMMENT | PROFILE_VIEW
+  status    String // SENT | ACCEPTED | REPLIED | IGNORED | FAILED
+  date      DateTime
+  createdAt DateTime @default(now())
+
+  lead Lead @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([leadId])
+  @@index([date])
+  @@index([userId])
+  @@map("linkedin_activities")
+}
+
+model ActivityLog {
+  id          String   @id @default(cuid())
+  leadId      String   @map("lead_id")
+  type        String // CALL | TASK | NOTE | LINKEDIN | EMAIL | FOLLOW_UP | MEETING
+  description String   @db.Text
+  createdAt   DateTime @default(now())
+  createdBy   String?  @map("created_by")
+
+  lead    Lead  @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  creator User? @relation(fields: [createdBy], references: [id])
+
+  @@index([leadId])
+  @@index([createdAt])
+  @@map("activity_log")
+}
+
+// ============================================
+// Version 2: integrations, automation, AI, delivery
+// ============================================
+
+model IntegrationAccount {
+  id           String    @id @default(cuid())
+  userId       String    @map("user_id")
+  provider     String // GOOGLE | MICROSOFT
+  accountEmail String?   @map("account_email")
+  accessToken  String    @map("access_token") @db.Text // encrypted
+  refreshToken String?   @map("refresh_token") @db.Text // encrypted
+  expiresAt    DateTime? @map("expires_at")
+  scope        String?   @db.Text
+  syncEnabled  Boolean   @default(true) @map("sync_enabled")
+  lastSyncedAt DateTime? @map("last_synced_at")
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  emails         EmailMessage[]
+  calendarEvents CalendarEvent[]
+
+  @@unique([userId, provider])
+  @@index([userId])
+  @@map("integration_accounts")
+}
+
+model EmailTemplate {
+  id        String   @id @default(cuid())
+  userId    String   @map("user_id")
+  name      String
+  subject   String
+  body      String   @db.Text
+  category  String?
+  isShared  Boolean  @default(false) @map("is_shared")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("email_templates")
+}
+
+model EmailMessage {
+  id                String    @id @default(cuid())
+  userId            String    @map("user_id")
+  leadId            String?   @map("lead_id")
+  integrationId     String?   @map("integration_id")
+  provider          String    @default("MANUAL") // GOOGLE | MICROSOFT | SMTP | MANUAL
+  providerMessageId String?   @map("provider_message_id")
+  threadId          String?   @map("thread_id")
+  direction         String // OUTBOUND | INBOUND
+  fromAddress       String    @map("from_address")
+  toAddress         String    @map("to_address") @db.Text
+  ccAddress         String?   @map("cc_address") @db.Text
+  subject           String
+  bodyHtml          String?   @map("body_html") @db.Text
+  bodyText          String?   @map("body_text") @db.Text
+  status            String    @default("DRAFT") // DRAFT | SENT | RECEIVED | FAILED
+  trackingId        String?   @unique @map("tracking_id")
+  openedAt          DateTime? @map("opened_at")
+  clickedAt         DateTime? @map("clicked_at")
+  sentAt            DateTime? @map("sent_at")
+  receivedAt        DateTime? @map("received_at")
+  error             String?   @db.Text
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  user        User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lead        Lead?               @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  integration IntegrationAccount? @relation(fields: [integrationId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([leadId])
+  @@index([sentAt])
+  @@index([receivedAt])
+  @@index([providerMessageId])
+  @@map("email_messages")
+}
+
+model CalendarEvent {
+  id              String   @id @default(cuid())
+  userId          String   @map("user_id")
+  leadId          String?  @map("lead_id")
+  integrationId   String?  @map("integration_id")
+  providerEventId String?  @map("provider_event_id")
+  title           String
+  description     String?  @db.Text
+  startsAt        DateTime @map("starts_at")
+  endsAt          DateTime @map("ends_at")
+  location        String?
+  meetingUrl      String?  @map("meeting_url")
+  status          String   @default("SCHEDULED") // SCHEDULED | CANCELLED | COMPLETED
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  user        User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lead        Lead?               @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  integration IntegrationAccount? @relation(fields: [integrationId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([leadId])
+  @@index([startsAt])
+  @@map("calendar_events")
+}
+
+model SchedulingLink {
+  id              String   @id @default(cuid())
+  userId          String   @unique @map("user_id")
+  slug            String   @unique
+  title           String   @default("Book a call")
+  durationMinutes Int      @default(30) @map("duration_minutes")
+  bufferMinutes   Int      @default(10) @map("buffer_minutes")
+  timezone        String   @default("Asia/Kolkata")
+  availability    String   @db.Text // JSON: [{day:1,start:"09:00",end:"18:00"}]
+  isActive        Boolean  @default(true) @map("is_active")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  bookings Booking[]
+
+  @@index([userId])
+  @@map("scheduling_links")
+}
+
+model Booking {
+  id               String   @id @default(cuid())
+  schedulingLinkId String   @map("scheduling_link_id")
+  leadId           String?  @map("lead_id")
+  name             String
+  email            String
+  company          String?
+  notes            String?  @db.Text
+  startsAt         DateTime @map("starts_at")
+  endsAt           DateTime @map("ends_at")
+  status           String   @default("CONFIRMED") // CONFIRMED | CANCELLED
+  createdAt        DateTime @default(now())
+
+  schedulingLink SchedulingLink @relation(fields: [schedulingLinkId], references: [id], onDelete: Cascade)
+  user           User?          @relation(fields: [userId], references: [id])
+  userId         String?
+
+  @@index([schedulingLinkId])
+  @@index([startsAt])
+  @@map("bookings")
+}
+
+model AutomationRule {
+  id             String    @id @default(cuid())
+  userId         String    @map("user_id")
+  name           String
+  description    String?
+  trigger        String // STATUS_CHANGED | CALL_OUTCOME | EMAIL_REPLIED | NO_ACTIVITY | LEAD_CREATED | PROPOSAL_ACCEPTED
+  conditionsJson String    @default("[]") @map("conditions_json") @db.Text
+  actionsJson    String    @default("[]") @map("actions_json") @db.Text
+  isActive       Boolean   @default(true) @map("is_active")
+  stopOnReply    Boolean   @default(true) @map("stop_on_reply")
+  runCount       Int       @default(0) @map("run_count")
+  lastRunAt      DateTime? @map("last_run_at")
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  user User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  runs AutomationRun[]
+
+  @@index([userId])
+  @@index([trigger])
+  @@map("automation_rules")
+}
+
+model AutomationRun {
+  id            String    @id @default(cuid())
+  ruleId        String    @map("rule_id")
+  leadId        String?   @map("lead_id")
+  status        String    @default("SUCCESS") // SUCCESS | FAILED | SKIPPED
+  trigger       String
+  actionsResult String?   @map("actions_result") @db.Text
+  error         String?   @db.Text
+  startedAt     DateTime  @default(now()) @map("started_at")
+  finishedAt    DateTime? @map("finished_at")
+  createdAt     DateTime  @default(now())
+
+  rule AutomationRule @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+  lead Lead?          @relation(fields: [leadId], references: [id], onDelete: SetNull)
+
+  @@index([ruleId])
+  @@index([leadId])
+  @@index([createdAt])
+  @@map("automation_runs")
+}
+
+model AutomationSequence {
+  id          String   @id @default(cuid())
+  userId      String   @map("user_id")
+  name        String
+  description String?
+  stepsJson   String   @default("[]") @map("steps_json") @db.Text
+  isActive    Boolean  @default(true) @map("is_active")
+  stopOnReply Boolean  @default(true) @map("stop_on_reply")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user        User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  enrollments SequenceEnrollment[]
+
+  @@index([userId])
+  @@map("automation_sequences")
+}
+
+model SequenceEnrollment {
+  id            String    @id @default(cuid())
+  sequenceId    String    @map("sequence_id")
+  leadId        String    @map("lead_id")
+  currentStep   Int       @default(0) @map("current_step")
+  status        String    @default("ACTIVE") // ACTIVE | STOPPED | COMPLETED
+  nextRunAt     DateTime? @map("next_run_at")
+  stoppedReason String?   @map("stopped_reason")
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  sequence AutomationSequence @relation(fields: [sequenceId], references: [id], onDelete: Cascade)
+  lead     Lead               @relation(fields: [leadId], references: [id], onDelete: Cascade)
+
+  @@unique([sequenceId, leadId])
+  @@index([status, nextRunAt])
+  @@map("sequence_enrollments")
+}
+
+model Notification {
+  id        String    @id @default(cuid())
+  userId    String    @map("user_id")
+  title     String
+  message   String    @db.Text
+  type      String    @default("INFO") // INFO | SUCCESS | WARNING | ERROR
+  link      String?
+  readAt    DateTime? @map("read_at")
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readAt])
+  @@map("notifications")
+}
+
+model AiGeneration {
+  id         String    @id @default(cuid())
+  userId     String    @map("user_id")
+  leadId     String?   @map("lead_id")
+  kind       String // CALL_SUMMARY | EMAIL_DRAFT | MEETING_BRIEF | REPLY_SUGGESTION | SEARCH | SCORE
+  prompt     String    @db.Text
+  output     String    @db.Text
+  model      String?
+  approvedAt DateTime? @map("approved_at")
+  sentAt     DateTime? @map("sent_at")
+  createdAt  DateTime  @default(now())
+
+  user User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lead Lead? @relation(fields: [leadId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([leadId])
+  @@map("ai_generations")
+}
+
+model Proposal {
+  id              String    @id @default(cuid())
+  userId          String    @map("user_id")
+  leadId          String?   @map("lead_id")
+  title           String
+  number          String    @unique
+  status          String    @default("DRAFT") // DRAFT | SENT | VIEWED | ACCEPTED | DECLINED | EXPIRED
+  currency        String    @default("INR")
+  taxRate         Float     @default(0) @map("tax_rate") // percentage
+  notes           String?   @db.Text
+  terms           String?   @db.Text
+  shareToken      String    @unique @map("share_token")
+  validUntil      DateTime? @map("valid_until")
+  sentAt          DateTime? @map("sent_at")
+  viewedAt        DateTime? @map("viewed_at")
+  acceptedAt      DateTime? @map("accepted_at")
+  declinedAt      DateTime? @map("declined_at")
+  signatureName   String?   @map("signature_name")
+  signatureEmail  String?   @map("signature_email")
+  signatureIp     String?   @map("signature_ip")
+  invoiceUrl      String?   @map("invoice_url")
+  paymentProvider String?   @map("payment_provider") // STRIPE | RAZORPAY | MANUAL
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  user     User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lead     Lead?          @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  items    ProposalItem[]
+  projects Project[]
+
+  @@index([userId])
+  @@index([leadId])
+  @@index([status])
+  @@map("proposals")
+}
+
+model ProposalItem {
+  id          String @id @default(cuid())
+  proposalId  String @map("proposal_id")
+  description String
+  quantity    Int    @default(1)
+  unitPrice   Int    @default(0) @map("unit_price") // smallest currency unit
+  total       Int    @default(0)
+  sortOrder   Int    @default(0) @map("sort_order")
+
+  proposal Proposal @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+
+  @@index([proposalId])
+  @@map("proposal_items")
+}
+
+model Project {
+  id          String    @id @default(cuid())
+  userId      String    @map("user_id")
+  leadId      String?   @map("lead_id")
+  proposalId  String?   @map("proposal_id")
+  name        String
+  description String?   @db.Text
+  status      String    @default("PLANNING") // PLANNING | ACTIVE | ON_HOLD | COMPLETED | CANCELLED
+  startDate   DateTime? @map("start_date")
+  dueDate     DateTime? @map("due_date")
+  shareToken  String    @unique @map("share_token")
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  user       User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lead       Lead?              @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  proposal   Proposal?          @relation(fields: [proposalId], references: [id], onDelete: SetNull)
+  milestones ProjectMilestone[]
+  tasks      ProjectTask[]
+
+  @@index([userId])
+  @@index([leadId])
+  @@index([status])
+  @@map("projects")
+}
+
+model ProjectMilestone {
+  id        String    @id @default(cuid())
+  projectId String    @map("project_id")
+  title     String
+  dueDate   DateTime? @map("due_date")
+  status    String    @default("PENDING") // PENDING | IN_PROGRESS | DONE
+  sortOrder Int       @default(0) @map("sort_order")
+  createdAt DateTime  @default(now())
+
+  project Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  tasks   ProjectTask[]
+
+  @@index([projectId])
+  @@map("project_milestones")
+}
+
+model ProjectTask {
+  id          String    @id @default(cuid())
+  projectId   String    @map("project_id")
+  milestoneId String?   @map("milestone_id")
+  title       String
+  description String?   @db.Text
+  status      String    @default("BACKLOG") // BACKLOG | TODO | IN_PROGRESS | DONE
+  priority    String    @default("MEDIUM") // LOW | MEDIUM | HIGH
+  assigneeId  String?   @map("assignee_id")
+  dueDate     DateTime? @map("due_date")
+  sortOrder   Int       @default(0) @map("sort_order")
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  project   Project           @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  milestone ProjectMilestone? @relation(fields: [milestoneId], references: [id], onDelete: SetNull)
+
+  @@index([projectId])
+  @@index([status])
+  @@map("project_tasks")
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  userId    String?  @map("user_id")
+  action    String
+  entity    String
+  entityId  String?  @map("entity_id")
+  metadata  Json?
+  ip        String?
+  createdAt DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([entity, entityId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
